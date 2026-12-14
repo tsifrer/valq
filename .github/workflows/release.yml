@@ -11,39 +11,44 @@ on:
     branches:
       - main
 
+permissions: {}
+
 jobs:
-  release:
+  version:
     # Only run when CI was triggered by a push to main (i.e., merge)
     if: >
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push'
-    name: Create Release
+    name: Determine next version
     runs-on: ubuntu-latest
     permissions:
-      actions: write
-      contents: write
+      contents: read
+    outputs:
+      released: ${{ steps.version.outputs.released }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
-      - name: Setup | Checkout Repository on Release Branch
+      - name: Checkout CI commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_branch }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-
-      - name: Setup | Reset release branch to successful CI SHA
-        run: |
-          git reset --hard "${{ github.event.workflow_run.head_sha }}"
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.4"
           python-version: "3.13"
+          enable-cache: false
+
+      - name: Install commitizen
+        run: uv sync --locked --only-group release --no-install-project
 
       - name: Determine next version
         id: version
         run: |
           set +e
-          next=$(uvx --from commitizen==4.20.1 cz bump --get-next --yes)
+          next=$(uv run --no-sync cz bump --get-next --yes)
           status=$?
           set -e
           if [ "$status" -eq 21 ]; then
@@ -58,19 +63,27 @@ jobs:
           echo "released=true" >> "$GITHUB_OUTPUT"
           echo "tag=v$next" >> "$GITHUB_OUTPUT"
 
+  release:
+    needs: version
+    if: needs.version.outputs.released == 'true'
+    name: Create Release
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+    steps:
       - name: Create tag and GitHub release
-        if: steps.version.outputs.released == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+          RELEASE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          git tag "$RELEASE_TAG"
-          git push origin "$RELEASE_TAG"
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" --target "$RELEASE_SHA" --generate-notes --title "$RELEASE_TAG"
 
       - name: Start publish workflow
-        if: steps.version.outputs.released == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
-        run: gh workflow run publish.yml --ref main --field tag="$RELEASE_TAG"
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: gh workflow run publish.yml --ref "$RELEASE_TAG"

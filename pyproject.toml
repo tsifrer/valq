@@ -70,6 +70,10 @@ docs = [
     'sphinx',
 ]
 
+release = [
+    'commitizen==4.20.1',
+]
+
 
 [tool.uv]
 default-groups = ['testing']
