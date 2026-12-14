@@ -9,11 +9,22 @@ from valkey.exceptions import ResponseError
 from valq import Queue
 
 
-@pytest.fixture(scope="session")
-def valkey_container():
+def pytest_sessionstart(session):
     version = os.getenv("VALQ_TEST_VALKEY_VERSION", "9")
-    with ValkeyContainer(f"valkey/valkey:{version}") as container:
-        yield container
+    session.config.valkey_container = ValkeyContainer(
+        f"valkey/valkey:{version}"
+    ).start()
+
+
+def pytest_sessionfinish(session):
+    container = getattr(session.config, "valkey_container", None)
+    if container is not None:
+        container.stop()
+
+
+@pytest.fixture(scope="session")
+def valkey_container(pytestconfig):
+    return pytestconfig.valkey_container
 
 
 @pytest.fixture(scope="session")
