@@ -33,20 +33,44 @@ jobs:
         run: |
           git reset --hard "${{ github.event.workflow_run.head_sha }}"
 
-      - name: Semantic Release
-        id: semrel
-        uses: python-semantic-release/python-semantic-release@b700dbeb1f431a0fcc30a79f3f0869407fe07278 # v10.7.0
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          github_token: ${{ github.token }}
-          changelog: false
-          commit: false
-          tag: true
-          push: true
-          vcs_release: true
+          version: "0.13.4"
+          python-version: "3.13"
 
-      - name: Start publish workflow
-        if: steps.semrel.outputs.released == 'true'
+      - name: Determine next version
+        id: version
+        run: |
+          set +e
+          next=$(uvx --from commitizen==4.20.1 cz bump --get-next --yes)
+          status=$?
+          set -e
+          if [ "$status" -eq 21 ]; then
+            echo "No commits eligible for a release"
+            echo "released=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "$next"
+            exit "$status"
+          fi
+          echo "released=true" >> "$GITHUB_OUTPUT"
+          echo "tag=v$next" >> "$GITHUB_OUTPUT"
+
+      - name: Create tag and GitHub release
+        if: steps.version.outputs.released == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.semrel.outputs.tag }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git tag "$RELEASE_TAG"
+          git push origin "$RELEASE_TAG"
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes --title "$RELEASE_TAG"
+
+      - name: Start publish workflow
+        if: steps.version.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
         run: gh workflow run publish.yml --ref main --field tag="$RELEASE_TAG"
