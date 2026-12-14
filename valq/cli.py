@@ -7,7 +7,6 @@ from importlib import import_module
 import click
 
 from .queue import Queue
-from .version import VERSION
 
 
 def import_queue(path):
@@ -26,7 +25,7 @@ def import_queue(path):
 
 
 @click.group("valq")
-@click.version_option(VERSION, "-V", "--version", prog_name="valq")
+@click.version_option(None, "-V", "--version", package_name="valq", prog_name="valq")
 def cli():
     pass
 

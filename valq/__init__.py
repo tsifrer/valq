@@ -1,12 +1,12 @@
+from importlib.metadata import version
+
 from .cron import Cron
 from .queue import Enqueued, EnqueueStatus, Queue, QueueStats, Task, task
-from .version import VERSION
 from .worker import JobContext, JobTimeout
 
-__version__ = VERSION
+__version__ = version("valq")
 
 __all__ = (
-    "VERSION",
     "Cron",
     "EnqueueStatus",
     "Enqueued",
