@@ -23,14 +23,16 @@ local cron, scheduled = ARGV[4], tonumber(ARGV[5])
 if redis.call("SISMEMBER", disabled, fn) == 1 then
     return "disabled"
 end
-if redis.call("EXISTS", job_key) == 1 then
-    return "duplicate"
-end
 if cron ~= "" then
     local last = tonumber(redis.call("HGET", cron_last, cron))
     if last and last >= scheduled then
         return "stale"
     end
+end
+if redis.call("EXISTS", job_key) == 1 then
+    return "duplicate"
+end
+if cron ~= "" then
     redis.call("HSET", cron_last, cron, scheduled)
 end
 local now = redis.call("TIME")

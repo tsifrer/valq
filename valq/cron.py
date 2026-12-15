@@ -81,5 +81,11 @@ class CronScheduler:
             logger.debug(
                 "cron %s is disabled, skipping its %s run", cron.name, scheduled
             )
+        elif outcome == "stale":
+            logger.debug(
+                "cron %s skipped its %s run: another worker already enqueued it",
+                cron.name,
+                scheduled,
+            )
         elif outcome == "enqueued":
             logger.info("cron %s enqueued its %s run", cron.name, scheduled)
