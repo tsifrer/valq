@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import suppress
 from datetime import UTC, datetime
 
@@ -85,6 +86,37 @@ async def test_each_tick_produces_one_run_across_workers(replica, clock, client)
 
     assert runs == [RUN]
     assert await last_scheduled(client) == at(0, 1)
+
+
+async def test_same_tick_on_another_worker_is_not_reported_as_still_running(
+    replica, clock, caplog
+):
+    first, second = replica(), replica()
+    await first.crons.tick()
+    await second.crons.tick()
+
+    clock.set(0, 1, 1)
+    with caplog.at_level(logging.DEBUG, logger="valq.cron"):
+        await first.crons.tick()
+        await second.crons.tick()
+
+    assert "the previous run is still going" not in caplog.text
+    assert "00:01:00+00:00 run: another worker already enqueued it" in caplog.text
+
+
+async def test_next_tick_while_previous_run_is_queued_reports_still_running(
+    replica, clock, caplog
+):
+    worker = replica()
+    await worker.crons.tick()
+
+    clock.set(0, 1, 1)
+    await worker.crons.tick()
+    clock.set(0, 2, 1)
+    with caplog.at_level(logging.INFO, logger="valq.cron"):
+        await worker.crons.tick()
+
+    assert "00:02:00+00:00 run: the previous run is still going" in caplog.text
 
 
 async def test_late_replica_does_not_rerun_a_finished_tick(replica, clock):
