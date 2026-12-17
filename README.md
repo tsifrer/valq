@@ -189,6 +189,20 @@ valq disabled app:queue
 `queue.disable`. `enable` accepts any name, so a renamed task can still be
 cleared.
 
+Pass `on_task_state_change` to be told when a task is disabled or enabled, by
+the CLI or the Python API:
+
+```python
+async def notify(queue, task_name, enabled): ...
+
+
+queue = Queue("emails", on_task_state_change=notify)
+```
+
+It is awaited only when the state actually changes, before the queue is closed,
+so it can still use `queue`. If it raises, the error is logged and the disable or
+enable still succeeds.
+
 ## Stats
 
 ```python

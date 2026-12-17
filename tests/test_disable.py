@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from valq import Cron, EnqueueStatus
+from valq import Cron, EnqueueStatus, Queue
 from valq.worker import Worker
 
 DISABLED = "valq:{datahub}:disabled"
@@ -146,3 +146,60 @@ async def test_disabled_lists_functions_and_enable_reports_change(make_queue):
 
 async def has_status(job_status, queue, job_id, status):
     return await job_status(queue, job_id) == status
+
+
+@pytest.fixture
+def changes():
+    seen = []
+
+    async def record(queue, task_name, enabled):
+        seen.append((queue.name, task_name, enabled, await queue.disabled()))
+
+    return seen, record
+
+
+async def test_state_changes_call_the_callback_once_each(make_queue, changes):
+    seen, record = changes
+    q = make_queue("datahub", tasks=[work], on_task_state_change=record)
+
+    assert await q.disable(WORK) is True
+    assert await q.disable(WORK) is False
+    assert await q.enable(WORK) is True
+    assert await q.enable(WORK) is False
+
+    assert seen == [
+        ("datahub", WORK, False, [WORK]),
+        ("datahub", WORK, True, []),
+    ]
+
+
+async def test_failed_operations_do_not_call_the_callback(make_queue, changes):
+    seen, record = changes
+    q = make_queue("datahub", tasks=[work], on_task_state_change=record)
+
+    with pytest.raises(ValueError, match="no task named 'typo'"):
+        await q.disable("typo")
+    assert await q.enable("typo") is False
+
+    assert seen == []
+
+
+async def test_callback_failures_are_logged_and_keep_the_result(make_queue, caplog):
+    async def broken(queue, task_name, enabled):
+        raise RuntimeError("webhook down")
+
+    q = make_queue("datahub", tasks=[work], on_task_state_change=broken)
+
+    with caplog.at_level(logging.ERROR, logger="valq.queue"):
+        assert await q.disable(WORK) is True
+        assert await q.enable(WORK) is True
+
+    assert await q.disabled() == []
+    failures = [r for r in caplog.records if "on_task_state_change failed" in r.message]
+    assert len(failures) == 2
+    assert failures[0].exc_info[1].args == ("webhook down",)
+
+
+def test_sync_callbacks_are_rejected():
+    with pytest.raises(TypeError, match="is not an async function"):
+        Queue("datahub", on_task_state_change=lambda queue, name, enabled: None)

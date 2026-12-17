@@ -81,6 +81,7 @@ class Queue:
         crons=(),
         middleware=(),
         lifespan=None,
+        on_task_state_change=None,
         job_timeout=DEFAULT_JOB_TIMEOUT,
         max_jobs=DEFAULT_MAX_JOBS,
         graceful_timeout=DEFAULT_GRACEFUL_TIMEOUT,
@@ -90,6 +91,11 @@ class Queue:
         self.url = url
         self.middleware = list(middleware)
         self.lifespan = lifespan
+        if on_task_state_change is not None and not inspect.iscoroutinefunction(
+            on_task_state_change
+        ):
+            raise TypeError(f"{on_task_state_change!r} is not an async function")
+        self.on_task_state_change = on_task_state_change
         self.job_timeout_ms = timeout_ms("job_timeout", job_timeout)
         self.max_jobs = max_jobs
         self.graceful_timeout_ms = to_ms("graceful_timeout", graceful_timeout)
@@ -155,7 +161,9 @@ class Queue:
         if name not in self.tasks:
             raise ValueError(f"no task named {name!r} on queue {self.name!r}")
         disabled = await self.storage.disable(name)
-        logger.info("disabled %s on queue %s", name, self.name)
+        if disabled:
+            logger.info("disabled %s on queue %s", name, self.name)
+            await self._notify_state_change(name, enabled=False)
         return disabled
 
     async def enable(self, function):
@@ -163,7 +171,18 @@ class Queue:
         enabled = await self.storage.enable(name)
         if enabled:
             logger.info("enabled %s on queue %s", name, self.name)
+            await self._notify_state_change(name, enabled=True)
         return enabled
+
+    async def _notify_state_change(self, name, enabled):
+        if self.on_task_state_change is None:
+            return
+        try:
+            await self.on_task_state_change(self, name, enabled)
+        except Exception:
+            logger.exception(
+                "on_task_state_change failed for %s on queue %s", name, self.name
+            )
 
     async def disabled(self):
         return await self.storage.disabled()
