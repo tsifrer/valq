@@ -106,9 +106,10 @@ class Worker:
             self.queue.name,
             len(self.queue.tasks),
         )
-        watchdogs = asyncio.gather(
-            self._heartbeat_forever(), self._watch_stalls_forever()
-        )
+        watchdogs = [
+            asyncio.create_task(self._heartbeat_forever()),
+            asyncio.create_task(self._watch_stalls_forever()),
+        ]
         background = []
         if burst:
             await self.crons.tick()
@@ -127,8 +128,9 @@ class Worker:
             try:
                 await self._drain()
             finally:
-                watchdogs.cancel()
-                await asyncio.gather(watchdogs, return_exceptions=True)
+                for task in watchdogs:
+                    task.cancel()
+                await asyncio.gather(*watchdogs, return_exceptions=True)
                 await self._retire()
 
     async def _read(self, burst):
@@ -197,13 +199,13 @@ class Worker:
         while True:
             slept = time.monotonic()
             await asyncio.sleep(STALL_CHECK_S)
-            late = time.monotonic() - slept - STALL_CHECK_S
-            if late >= STALL_WARNING_S:
+            stalled = time.monotonic() - slept
+            if stalled >= STALL_WARNING_S:
                 logger.warning(
                     "worker %s event loop was blocked for about %.0fs; after %.0fs "
                     "other workers drop its jobs",
                     self.id,
-                    late,
+                    stalled,
                     HEARTBEAT_TTL_MS / 1000,
                 )
 

@@ -216,3 +216,4 @@ async def test_blocked_event_loop_is_reported_while_a_heartbeat_is_in_flight(
         await asyncio.sleep(0.1)
         await q.tasks["tests.test_resilience.blocker"].enqueue()
         await until(lambda: asyncio.sleep(0, "event loop was blocked" in caplog.text))
+    assert len(beats) > 1
