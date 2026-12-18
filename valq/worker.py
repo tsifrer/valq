@@ -21,6 +21,7 @@ LOST_CHECK_S = 10
 HEARTBEAT_S = 10
 HEARTBEAT_TTL_MS = 60_000
 STALL_WARNING_S = 5
+STALL_CHECK_S = 1
 READ_RETRY_S = 1
 
 JobContext = namedtuple(
@@ -105,7 +106,10 @@ class Worker:
             self.queue.name,
             len(self.queue.tasks),
         )
-        heartbeats = asyncio.create_task(self._heartbeat_forever())
+        watchdogs = [
+            asyncio.create_task(self._heartbeat_forever()),
+            asyncio.create_task(self._watch_stalls_forever()),
+        ]
         background = []
         if burst:
             await self.crons.tick()
@@ -124,8 +128,9 @@ class Worker:
             try:
                 await self._drain()
             finally:
-                heartbeats.cancel()
-                await asyncio.gather(heartbeats, return_exceptions=True)
+                for task in watchdogs:
+                    task.cancel()
+                await asyncio.gather(*watchdogs, return_exceptions=True)
                 await self._retire()
 
     async def _read(self, burst):
@@ -184,21 +189,25 @@ class Worker:
 
     async def _heartbeat_forever(self):
         while True:
-            slept = time.monotonic()
             await asyncio.sleep(HEARTBEAT_S)
-            late = time.monotonic() - slept - HEARTBEAT_S
-            if late >= STALL_WARNING_S:
-                logger.warning(
-                    "worker %s event loop was blocked for about %.0fs; after %.0fs "
-                    "other workers drop its jobs",
-                    self.id,
-                    late,
-                    HEARTBEAT_TTL_MS / 1000,
-                )
             try:
                 await self._heartbeat()
             except Exception:
                 logger.exception("worker %s heartbeat failed", self.id)
+
+    async def _watch_stalls_forever(self):
+        while True:
+            slept = time.monotonic()
+            await asyncio.sleep(STALL_CHECK_S)
+            stalled = time.monotonic() - slept
+            if stalled >= STALL_WARNING_S:
+                logger.warning(
+                    "worker %s event loop was blocked for about %.0fs; after %.0fs "
+                    "other workers drop its jobs",
+                    self.id,
+                    stalled,
+                    HEARTBEAT_TTL_MS / 1000,
+                )
 
     async def _retire(self):
         try:
