@@ -184,9 +184,32 @@ async def test_failed_cron_enqueue_does_not_block_other_crons(
 async def test_blocked_event_loop_is_reported(
     make_queue, background, until, mocker, caplog
 ):
-    mocker.patch("valq.worker.HEARTBEAT_S", 0.05)
+    mocker.patch("valq.worker.STALL_CHECK_S", 0.05)
     mocker.patch("valq.worker.STALL_WARNING_S", 0.1)
     q = make_queue("datahub", tasks=[blocker])
+
+    with caplog.at_level(logging.WARNING, logger="valq.worker"):
+        background(q)
+        await asyncio.sleep(0.1)
+        await q.tasks["tests.test_resilience.blocker"].enqueue()
+        await until(lambda: asyncio.sleep(0, "event loop was blocked" in caplog.text))
+
+
+async def test_blocked_event_loop_is_reported_while_a_heartbeat_is_in_flight(
+    make_queue, background, until, mocker, caplog
+):
+    mocker.patch("valq.worker.HEARTBEAT_S", 0.01)
+    mocker.patch("valq.worker.STALL_CHECK_S", 0.05)
+    mocker.patch("valq.worker.STALL_WARNING_S", 0.1)
+    q = make_queue("datahub", tasks=[blocker])
+    beats = []
+
+    async def heartbeat_that_hangs_after_the_first(worker_id, ttl_ms):
+        beats.append(worker_id)
+        if len(beats) > 1:
+            await asyncio.Event().wait()
+
+    mocker.patch.object(q.storage, "heartbeat", heartbeat_that_hangs_after_the_first)
 
     with caplog.at_level(logging.WARNING, logger="valq.worker"):
         background(q)
