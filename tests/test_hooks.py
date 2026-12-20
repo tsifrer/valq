@@ -1,6 +1,7 @@
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -221,3 +222,43 @@ async def test_job_logs_carry_job_fields(make_queue, caplog):
     assert failed.valq_job_id == "cron:yearly"
     assert failed.valq_task == "yearly"
     assert failed.valq_cron == "yearly"
+
+
+@pytest.mark.parametrize("fn", [work, boom])
+async def test_job_scope_includes_middleware_and_worker_logging(make_queue, caplog, fn):
+    current = ContextVar("job", default=None)
+
+    @contextmanager
+    def job_scope(context):
+        token = current.set(context)
+        try:
+            yield
+        finally:
+            current.reset(token)
+            events.append("exit")
+
+    async def middleware(context, call_next):
+        assert current.get() is context
+        events.append("middleware")
+        return await call_next()
+
+    def record_job(record):
+        if getattr(record, "valq_task", None):
+            events.append((record.valq_task, current.get(), record.levelname))
+        return True
+
+    q = make_queue(tasks=[fn], middleware=[middleware], job_scope=job_scope)
+    task = next(iter(q.tasks.values()))
+    job = await task.enqueue(1) if fn is work else await task.enqueue()
+    with (
+        caplog.at_level(logging.INFO, logger="valq.worker"),
+        caplog.filtering(record_job),
+    ):
+        await q.run(burst=True)
+
+    assert events[0] == "middleware"
+    name, context, level = events[-2]
+    assert context.id == job.job_id
+    assert context.name == name == task.name
+    assert level == ("INFO" if fn is work else "ERROR")
+    assert events[-1] == "exit"

@@ -329,6 +329,12 @@ class Worker:
             return
         enqueued_at = datetime.fromtimestamp(entry.enqueued_ms / 1000, UTC)
         context = JobContext(job_id, name, args, kwargs, entry.cron, enqueued_at)
+        job_scope = self.queue.job_scope
+        with job_scope(context) if job_scope else contextlib.nullcontext():
+            await self._run_task(task, context, extra)
+
+    async def _run_task(self, task, context, extra):
+        job_id, name = context.id, context.name
         start = time.monotonic()
         call = asyncio.create_task(self._middleware_chain(task, context)())
         self.calls[job_id] = call
