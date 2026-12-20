@@ -80,6 +80,7 @@ class Queue:
         tasks=(),
         crons=(),
         middleware=(),
+        job_scope=None,
         lifespan=None,
         on_task_state_change=None,
         job_timeout=DEFAULT_JOB_TIMEOUT,
@@ -90,6 +91,7 @@ class Queue:
         self.keys = Keys(name)
         self.url = url
         self.middleware = list(middleware)
+        self.job_scope = job_scope
         self.lifespan = lifespan
         if on_task_state_change is not None and not inspect.iscoroutinefunction(
             on_task_state_change

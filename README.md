@@ -158,6 +158,13 @@ Middleware wraps every job, with the first one outermost. `context` is a
 `JobContext`. Its `cron` is the cron's name for cron runs, otherwise `None`, and
 `enqueued_at` is when the job was enqueued, as a UTC `datetime` from the Valkey
 server's clock.
+
+Pass a synchronous context manager factory as `Queue(job_scope=...)` to bind
+per-job logging or tracing state. Valq calls it with the same `JobContext`
+before starting middleware and exits it after logging success, failure or
+shutdown cancellation. The worker handles task exceptions inside the scope.
+Jobs dropped before execution never enter it.
+
 `lifespan` wraps the whole worker run.
 
 ## Logging
